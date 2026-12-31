@@ -72,7 +72,8 @@ points to.
     started from when it closes),
     `picker_keys.rs` (the picker's keys as Carbon hotkeys while the capture child
     is inactive, since an inactive app's window gets no key events; the full set
-    while picking, Close only through a countdown, with held keys repeated here),
+    while picking, Close only through a countdown, with held keys repeated by
+    the shared `src/key_repeat.rs`),
     `focus.rs`, `spaces.rs`, `active_window.rs`, `coords.rs` (the AppKit
     to app-coordinate mapper); `services/` — `file_panel.rs`,
     `login_item.rs`, `appearance.rs`, `env.rs`; root files `tcc.rs`
@@ -90,7 +91,13 @@ points to.
     `window_capture.rs`/`cursor.rs`/`gdi.rs` (the Win32 still sources — BitBlt /
     PrintWindow ladder / GetIconInfo), `dpi.rs` (PMv2), `wallpaper.rs`
     (IDesktopWallpaper), `wm/window.rs` (overlay placement + the komorebi
-    opt-out via `WS_EX_DLGMODALFRAME` before first show), `services.rs`
+    opt-out via `WS_EX_DLGMODALFRAME` before first show),
+    `wm/foreground.rs` (what is in front at launch: over a composited fullscreen
+    application our overlay must not activate or a game minimizes, over an
+    exclusive one it must or it is invisible; the pure rules are
+    `platform/win_foreground.rs`), `wm/picker_keys.rs` (the picker's keys as
+    `RegisterHotKey` hotkeys in that case; the held-key repeat is the shared
+    `src/key_repeat.rs`), `services.rs`
     (clipboard / WinRT toast / reveal / `netsh` Wi-Fi), `instance.rs`
     (named-mutex single-instance + the Toolhelp sibling sweep), and the
     recording bodies `record_worker.rs` (Windows.Graphics.Capture, mounted at

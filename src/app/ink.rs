@@ -1655,8 +1655,10 @@ impl App {
                 false,
                 // And never takes focus: it is minted in the middle of a recording, and
                 // activating this process there pulls focus out of the application being
-                // recorded.
-                false,
+                // recorded. Over a fullscreen application a click may not activate it either.
+                crate::platform::windows::foreground::surface_activation(
+                    crate::platform::win_foreground::OverlayActivation::ShowInactive,
+                ),
             );
             if placed {
                 // Windows has ONE topmost band with no sub-levels, so the ink window landed

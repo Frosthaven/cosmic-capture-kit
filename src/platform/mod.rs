@@ -126,6 +126,8 @@
 //! | `platform::mac::sck_stream` | `screencapturekit/sck_stream.rs` | `mac/mod.rs` | macos | facet-sort |
 //! | `platform::mac::secrets` | `services/secrets.rs` | `mac/mod.rs` | macos | closed-split (DRAGON-482) |
 //! | `platform::mac::upload_tray` | `services/upload_tray.rs` | `mac/mod.rs` | macos | closed-split (DRAGON-482) |
+//! | `platform::windows::foreground` | `wm/foreground.rs` | `windows/mod.rs` | windows | closed-split |
+//! | `platform::windows::picker_keys` | `wm/picker_keys.rs` | `windows/mod.rs` | windows | closed-split |
 //! | `record::sck` | `mac/screencapturekit/record_worker.rs` | `record/mod.rs` | macos | closed-split |
 //! | `record::sck_live_tests` | `mac/screencapturekit/record_worker_live_tests.rs` | `record/mod.rs` | test+macos | closed-split |
 //! | `audio::ducking::duck_mac` | `mac/services/duck_mac/mod.rs` | `audio/ducking.rs` | macos | closed-split |
@@ -253,6 +255,26 @@ pub mod win_diag;
 // pins it. The GDI reads stay in `windows/cursor.rs`; see the module doc for the
 // double-scale dead end this replaces.
 pub mod win_cursor;
+// Portable Windows foreground rules: whether a fullscreen application is in front, and what
+// that does to our overlay's activation, so a capture never minimizes a game. Compiled on
+// EVERY platform so the Linux gate pins it. The Win32 reads are `windows/wm/foreground.rs`.
+pub mod win_foreground;
+
+/// Does what was in front at launch force the region picker onto its launch-time still,
+/// whatever the freeze preference says? True on Windows over an exclusive fullscreen
+/// application, which minimizes as our overlay takes the foreground
+/// ([`win_foreground::FrontApp::forces_frozen_backdrop`] has the measurement). False
+/// everywhere else: macOS and Linux keep the game on screen behind the picker.
+pub fn front_app_forces_freeze() -> bool {
+    #[cfg(windows)]
+    {
+        crate::platform::windows::foreground::forces_frozen_backdrop()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
 
 /// Opt OUR-app window titled `title` OUT of automatic tiling by the user's tiling window
 /// manager — AeroSpace on macOS, komorebi on Windows — where possible. This is the single

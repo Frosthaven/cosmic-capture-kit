@@ -589,7 +589,16 @@ impl App {
             if self.mode == Mode::Window && self.configured_delay_secs() > 0 {
                 self.grab_active_window_pixels();
             }
-            cmds.push(window::gain_focus(id));
+            // Windows: not over a composited fullscreen application. This is winit's `focus_window`,
+            // which takes the foreground, and that minimizes a fullscreen game
+            // (`platform::win_foreground`).
+            #[cfg(windows)]
+            let take_focus = !crate::platform::windows::foreground::keeps_foreground();
+            #[cfg(not(windows))]
+            let take_focus = true;
+            if take_focus {
+                cmds.push(window::gain_focus(id));
+            }
         }
         // Arm the button meters for the overlay we just seeded: on a `record` launch the
         // kind is set at init WITHOUT going through `SetKind`, so `sync_meters` never ran
@@ -916,8 +925,13 @@ impl App {
             // DRAGON-298: a transient capture SELECTOR must show NO taskbar button (clears
             // the winit-set WS_EX_APPWINDOW that overrides its WS_EX_TOOLWINDOW).
             false,
-            // The selector needs keyboard focus for Escape / shortcuts.
-            true,
+            // The selector needs keyboard focus for Escape / shortcuts. Over a composited
+            // fullscreen application it must do without, because taking focus minimizes a
+            // game; its keys then come from `platform::windows::picker_keys`. Over an
+            // exclusive one it does take focus, since it would be invisible otherwise.
+            crate::platform::windows::foreground::surface_activation(
+                crate::platform::win_foreground::OverlayActivation::Activate,
+            ),
         );
         if placed {
             // DRAGON-653: mark the FLIP only. `place_overlay` is idempotent and both
@@ -1219,7 +1233,18 @@ impl App {
             // DRAGON-305: a normal overlay preview activates for its hotkeys; the pre-open BLOCKER
             // cover (`win_preview_preopen`) shows NON-ACTIVATING so it can't steal the target's
             // foreground during the concurrent grab. It is swapped for the real window afterward.
-            !self.win_preview_preopen,
+            //
+            // The editor itself activates even when the capture was taken over a fullscreen
+            // application: the capture is done, and the editor is a window to work in. The
+            // cover is still part of the capture, so there a click may not activate it. It
+            // never becomes the editor itself, so nothing has to undo that.
+            if self.win_preview_preopen {
+                crate::platform::windows::foreground::surface_activation(
+                    crate::platform::win_foreground::OverlayActivation::ShowInactive,
+                )
+            } else {
+                crate::platform::win_foreground::OverlayActivation::Activate
+            },
         );
         if placed {
             crate::util::timing_mark(

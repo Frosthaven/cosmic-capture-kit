@@ -712,6 +712,14 @@ pub fn run(startup: Startup) -> cosmic::iced::Result {
     // for EVERY launch (settings / preview included, unlike the capture-only chrome strip).
     #[cfg(target_os = "macos")]
     crate::platform::mac::window::install_glass_container_click_through();
+    // Windows: read what is in front (nothing special, a composited fullscreen application, or
+    // an exclusive one) before anything of ours can be. The overlay's activation and the picker's keys both follow the answer for the
+    // whole session (`platform::win_foreground`). Capture launches only: a settings or an
+    // editor launch is an ordinary window and must activate.
+    #[cfg(windows)]
+    if startup.opens_overlays() {
+        let _ = crate::platform::windows::foreground::keeps_foreground();
+    }
     // Windows (DRAGON-243): force a DWM-COMPOSITED present mode for every wgpu surface this
     // process opens. iced_wgpu's default here is `AutoNoVsync` (resolves to Immediate /
     // Mailbox on the Vulkan backend this machine selects). A fullscreen TRANSPARENT overlay

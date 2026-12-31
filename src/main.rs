@@ -48,6 +48,11 @@ mod geometry;
 // preview editor's toolbar flyouts and the colour picker window's mode activator and colour
 // history all navigate with the arrows, and the rules belong to none of them.
 mod keynav;
+// The synthesized key repeat behind the capture picker's system-wide hotkeys: what a held
+// key does when no key event of ours reports the hold. Shared by the macOS and Windows
+// plugins, and compiled for the tests everywhere so the Linux suite covers it.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+mod key_repeat;
 // Freehand pen-stroke beautification (DRAGON-342): the pure smoothing / pseudo-pressure /
 // ribbon-outline math the preview's canvas AND its full-res bake both render through. Sits at
 // the crate root (next to `geometry`) because it is shared by `app::preview::annotate` and

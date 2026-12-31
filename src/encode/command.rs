@@ -193,6 +193,77 @@ fn bench_cores(stderr: &str) -> Option<f32> {
     (rtime > 0.0).then(|| ((utime + stime) / rtime) as f32)
 }
 
+/// **Pure**, unit-tested: does this stderr say ffmpeg REFUSED `-thread_queue_size` as an
+/// INPUT option.
+///
+/// ffmpeg n9.1 turned it into an output (muxer) option. Before a `-i` it is now a hard
+/// option-parse error, exit 234, and nothing is recorded: "Option thread_queue_size (set
+/// the maximum number of queued packets per stream on the muxer) cannot be applied to
+/// input url -". Measured 2026-11-24 on Arch's 9.1; 9.0.2 and every 7.x and 8.x took it.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))] // only Linux probes
+fn input_queue_refused(stderr: &str) -> bool {
+    stderr.contains("thread_queue_size") && stderr.contains("cannot be applied to input")
+}
+
+/// **Pure**, unit-tested: the per-input demuxer queue args, or nothing when this ffmpeg
+/// refuses them. One spelling for every builder, so the size cannot drift between inputs.
+fn input_queue_args_with(accepted: bool) -> &'static [&'static str] {
+    if accepted { &["-thread_queue_size", "1024"] } else { &[] }
+}
+
+/// [`input_queue_args_with`] for the ffmpeg this process will actually run.
+pub(crate) fn input_queue_args() -> &'static [&'static str] {
+    input_queue_args_with(input_queue_accepted())
+}
+
+/// Whether the resolved ffmpeg takes `-thread_queue_size` before an input. Asked ONCE per
+/// process, by running it: the help text's wording is not a contract, the parser is.
+///
+/// Linux only, because only Linux runs whatever ffmpeg the distro ships. macOS, Windows
+/// and the AppImage carry a pinned ffmpeg of our own, and their command lines stay
+/// byte-identical. It runs under `cargo test` too, on purpose: the e2e modules drive the
+/// real ffmpeg through these builders, so they need the real answer. The tests that pin
+/// an argv go through the `_with` seams and never reach this.
+///
+/// A probe that cannot run answers "accepted", the historical command line. The wait is
+/// bounded (DRAGON-118): stdin is the null device, so a healthy ffmpeg exits at once.
+fn input_queue_accepted() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        static ACCEPTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ACCEPTED.get_or_init(|| {
+            let mut cmd = crate::util::ffmpeg_command();
+            cmd.args(["-hide_banner", "-loglevel", "error"])
+                .args(input_queue_args_with(true))
+                .args(["-f", "rawvideo", "-pix_fmt", "gray", "-s", "2x2", "-i", "-"])
+                .args(["-f", "null", "-"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped());
+            let Ok(mut child) = cmd.spawn() else {
+                return true;
+            };
+            let _ = crate::record::wait_or_kill(&mut child, std::time::Duration::from_secs(3));
+            let mut stderr = String::new();
+            if let Some(mut pipe) = child.stderr.take() {
+                let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
+            }
+            let accepted = !input_queue_refused(&stderr);
+            if !accepted {
+                log::info!(
+                    "ffmpeg refuses -thread_queue_size as an input option (n9.1 and later); \
+                     the recorder leaves it out"
+                );
+            }
+            accepted
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
+
 /// The ffmpeg args for one FIFO-fed audio input in the media-clock pipeline
 /// (DRAGON-125): a `-thread_queue_size`/`-f f32le`/`-ar 48000` demuxer input,
 /// `-ac channels` instead of a fixed channel count (mono mic / stereo system),
@@ -201,7 +272,13 @@ fn bench_cores(stderr: &str) -> Option<f32> {
 /// (DRAGON-119), never on a live/FIFO-fed input (ffmpeg 8's threaded scheduler
 /// deterministically stalls on a live `-itsoffset` ≥ ~200ms).
 fn fifo_input_args(path: &std::path::Path, channels: u8) -> Vec<String> {
-    vec![
+    fifo_input_args_with(path, channels, input_queue_args())
+}
+
+/// The pure half of [`fifo_input_args`], unit-tested: `queue` is the demuxer queue args
+/// this ffmpeg accepts, see [`input_queue_args`].
+fn fifo_input_args_with(path: &std::path::Path, channels: u8, queue: &[&str]) -> Vec<String> {
+    let mut args: Vec<String> = vec![
         // `-probesize 32 -analyzeduration 0` (`lab/flatpak`): this input is a LIVE FIFO of
         // raw PCM whose every parameter is already on the command line, so there is nothing
         // for ffmpeg's stream analysis to learn by reading. ffmpeg 8 agrees and returns
@@ -216,12 +293,15 @@ fn fifo_input_args(path: &std::path::Path, channels: u8) -> Vec<String> {
         // meaningless for fully-specified raw PCM everywhere.
         "-probesize".into(), "32".into(),
         "-analyzeduration".into(), "0".into(),
-        "-thread_queue_size".into(), "1024".into(),
+    ];
+    args.extend(queue.iter().map(|a| a.to_string()));
+    args.extend([
         "-f".into(), "f32le".into(),
         "-ar".into(), "48000".into(),
         "-ac".into(), channels.to_string(),
         "-i".into(), path.to_string_lossy().into_owned(),
-    ]
+    ]);
+    args
 }
 
 /// Build the media-clock capture ffmpeg [`Command`] (unspawned) — the pure half of
@@ -260,7 +340,8 @@ fn build_media_clock_command(
     // `due_video_ticks` already paces frame delivery to exactly one slot per 1/fps
     // of MEDIA time, so the input is CFR by construction and needs no wallclock
     // timestamping (contrast `spawn_ffmpeg`'s `-use_wallclock_as_timestamps 1`).
-    cmd.args(["-thread_queue_size", "1024", "-f", "rawvideo", "-pix_fmt", in_fmt])
+    cmd.args(input_queue_args())
+        .args(["-f", "rawvideo", "-pix_fmt", in_fmt])
         .arg("-s")
         .arg(format!("{w}x{h}"))
         .args(["-r", &fps.to_string()]);
@@ -476,7 +557,8 @@ fn build_media_clock_encoded_command(
     cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
     let demux = if hevc { "hevc" } else { "h264" };
     cmd.args(["-fflags", "+genpts"])
-        .args(["-thread_queue_size", "1024", "-r", &fps.to_string()])
+        .args(input_queue_args())
+        .args(["-r", &fps.to_string()])
         .args(["-f", demux, "-i", "-"]);
     // Both audio inputs are plain FIFOs the pump already owns/feeds (mixer-rendered
     // PCM) — no pulse inputs, no clean-mic/relay setup here (the caller owns that),
@@ -581,13 +663,40 @@ pub fn spawn_ffmpeg_encoded_media_clock(
 }
 
 #[cfg(test)]
+mod input_queue_tests {
+    use super::{input_queue_args_with, input_queue_refused};
+
+    #[test]
+    fn ffmpeg_9_1_refusal_is_recognized_and_other_stderr_is_not() {
+        // Verbatim from Arch's ffmpeg n9.1, 2026-11-24.
+        let refused = "Option thread_queue_size (set the maximum number of queued packets per \
+                       stream on the muxer) cannot be applied to input url - -- you are trying \
+                       to apply an input option to an output file or vice versa. Move this \
+                       option before the file it belongs to.\nError parsing options for input \
+                       file -.\nError opening input files: Invalid argument";
+        assert!(input_queue_refused(refused));
+        // What an older ffmpeg says about the probe's empty input, and silence.
+        assert!(!input_queue_refused("[in#0 @ 0x55] Error opening input: Invalid data found"));
+        assert!(!input_queue_refused(""));
+        // Another option refused the same way is not this one.
+        assert!(!input_queue_refused("Option foo cannot be applied to input url -"));
+    }
+
+    #[test]
+    fn a_refusing_ffmpeg_gets_no_queue_args_and_the_rest_get_the_historical_pair() {
+        assert_eq!(input_queue_args_with(true), ["-thread_queue_size", "1024"]);
+        assert!(input_queue_args_with(false).is_empty());
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn fifo_input_args_carry_no_itsoffset_and_the_right_channel_count() {
-        let mic = fifo_input_args(std::path::Path::new("/tmp/mic.pcm"), 1);
-        let sys = fifo_input_args(std::path::Path::new("/tmp/sys.pcm"), 2);
+        let mic = fifo_input_args_with(std::path::Path::new("/tmp/mic.pcm"), 1, input_queue_args_with(true));
+        let sys = fifo_input_args_with(std::path::Path::new("/tmp/sys.pcm"), 2, input_queue_args_with(true));
         assert!(!mic.iter().any(|a| a == "-itsoffset"));
         assert!(!sys.iter().any(|a| a == "-itsoffset"));
         // `-probesize 32 -analyzeduration 0` lead each FIFO input (`lab/flatpak`): without

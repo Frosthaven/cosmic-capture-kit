@@ -1184,6 +1184,14 @@ impl App {
         if window_focus_intent(self.window_single_active) != WindowFocusIntent::Focus {
             return;
         }
+        // Windows: not over a composited fullscreen application. Raising another window here takes the
+        // foreground from a fullscreen game, which minimizes it for the whole countdown. The
+        // fire-time grab still raises the window the user picked.
+        #[cfg(windows)]
+        if crate::platform::windows::foreground::keeps_foreground() {
+            log::debug!("countdown: no early focus, a composited fullscreen app was in front at launch");
+            return;
+        }
         #[cfg(any(windows, target_os = "macos"))]
         {
             let id = id.to_string();
@@ -1999,8 +2007,15 @@ impl App {
         // over that still, and delivering anything OTHER than a crop of it would hand
         // the user different pixels than the ones they drew on. Freeze is structural on
         // that path, not a preference; a normal session never sets the term.
+        //
+        // Windows, exclusive fullscreen in front: structural for the same reason. The
+        // game minimizes as the overlay takes the foreground, so the launch-time still
+        // is the only picture of it. With the preference off the picker came up over
+        // the bare desktop (`platform::front_app_forces_freeze`, false off Windows).
         self.mode == Mode::Region
-            && (self.effective_capture_extras().freeze || self.overlay_fallback_active())
+            && (self.effective_capture_extras().freeze
+                || self.overlay_fallback_active()
+                || crate::platform::front_app_forces_freeze())
             && matches!(self.kind, Kind::Image | Kind::Scanner)
             && !self.frozen.is_empty()
     }

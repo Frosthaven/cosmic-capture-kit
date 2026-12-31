@@ -924,13 +924,13 @@ impl Shortcut {
     /// takes. The inverse of [`Self::from_event`] for every chord that function can build,
     /// and it also covers the bare Space (`" "`) that `from_event` refuses.
     ///
-    /// Its one consumer is the macOS picker hotkeys (`platform::mac::picker_keys`): a Carbon
-    /// hotkey reports only WHICH registration fired, so the press is rebuilt from the chord
+    /// Its consumers are the picker hotkeys (`platform::mac::picker_keys` and
+    /// `platform::windows::picker_keys`): a hotkey reports only WHICH registration fired, so the press is rebuilt from the chord
     /// that was registered and fed to `App::handle_key` like any other.
     ///
     /// Pure, and unit-tested.
-    #[cfg(any(target_os = "macos", test))]
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
+    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
     pub fn to_event(&self) -> (Modifiers, Key) {
         let mut mods = Modifiers::empty();
         if self.ctrl {
@@ -1712,8 +1712,9 @@ pub fn fixed_scanner_action(modifiers: Modifiers, key: &Key) -> Option<FixedScan
         .find(|a| a.chord().matches(modifiers, key))
 }
 
-/// Every chord the capture PICKER answers, as data: the set the macOS picker hotkeys
-/// register while the capture child is inactive (`platform::mac::picker_keys`).
+/// Every chord the capture PICKER answers, as data: the set the macOS and Windows picker
+/// hotkeys register while the capture child is inactive (`platform::mac::picker_keys`,
+/// `platform::windows::picker_keys`).
 ///
 /// It is the list of what `App::handle_key` reads on a capture overlay, built from the same
 /// constructors those matchers use, so the two cannot drift (pinned by
@@ -1731,8 +1732,8 @@ pub fn fixed_scanner_action(modifiers: Modifiers, key: &Key) -> Option<FixedScan
 /// a chord carries none. [`picker_hotkeys`] adds it, with the location, on top of this list.
 ///
 /// Pure, and unit-tested.
-#[cfg(any(target_os = "macos", test))]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub fn picker_hotkey_chords(keymap: &Keymap) -> Vec<Shortcut> {
     let mut out: Vec<Shortcut> = Vec::new();
     let mut push = |sc: Shortcut| {
@@ -1764,13 +1765,13 @@ pub fn picker_hotkey_chords(keymap: &Keymap) -> Vec<Shortcut> {
     out
 }
 
-/// Which of the picker's keys the macOS hotkey set carries, by session phase
-/// (`platform::mac::picker_keys`).
+/// Which of the picker's keys the hotkey set carries, by session phase
+/// (`platform::mac::picker_keys`, `platform::windows::picker_keys`).
 ///
 /// A registered hotkey swallows its key system-wide, so each phase carries only what that
 /// phase can answer.
-#[cfg(any(target_os = "macos", test))]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickerKeyPhase {
     /// Nothing registered: a recording, a grab in flight, the editor, a window of ours.
@@ -1783,9 +1784,9 @@ pub enum PickerKeyPhase {
     Full,
 }
 
-/// One key of the macOS picker hotkey set.
-#[cfg(any(target_os = "macos", test))]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+/// One key of the picker hotkey set.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PickerHotkey {
     /// The chord, as the key dispatch reads it.
@@ -1798,8 +1799,8 @@ pub struct PickerHotkey {
     pub repeats: bool,
 }
 
-#[cfg(any(target_os = "macos", test))]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 impl PickerHotkey {
     /// The key press this entry stands for, with its location.
     ///
@@ -1823,8 +1824,8 @@ impl PickerHotkey {
 /// (decided by [`nudge_direction`], the matcher the dispatch itself asks) and the zoom.
 ///
 /// Pure, and unit-tested.
-#[cfg(any(target_os = "macos", test))]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub fn picker_hotkeys(phase: PickerKeyPhase, keymap: &Keymap, color_picking: bool) -> Vec<PickerHotkey> {
     let plain = |chord: Shortcut| {
         let (mods, key) = chord.to_event();

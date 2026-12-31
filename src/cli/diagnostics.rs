@@ -2659,7 +2659,8 @@ fn mic_rec_test() {
     cmd.args(["-f", "f32le", "-ar", "48000", "-ac", "1", "-i"]).arg(mic_raw);
     #[cfg(target_os = "linux")]
     {
-        cmd.args(["-thread_queue_size", "1024", "-f", "pulse", "-i", "@DEFAULT_MONITOR@"]);
+        cmd.args(crate::encode::input_queue_args());
+        cmd.args(["-f", "pulse", "-i", "@DEFAULT_MONITOR@"]);
         cmd.args(["-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0"]);
         cmd.args([
             "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-b:a", "192k",

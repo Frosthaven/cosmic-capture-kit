@@ -48,11 +48,12 @@ impl App {
         true
     }
 
-    /// macOS: keep the picker hotkeys in step with the session. The effectful half of
-    /// [`picker_key_phase`]: it reads the state, and `platform::mac::picker_keys::sync`
-    /// adds the activation gate's two terms and registers or releases. Called after every
+    /// macOS and Windows: keep the picker hotkeys in step with the session. The effectful
+    /// half of [`picker_key_phase`]: it reads the state, and the platform's
+    /// `picker_keys::sync` adds its own half (the activation gate on macOS, a fullscreen
+    /// application in front on Windows) and registers or releases. Called after every
     /// message (`Application::update`).
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(in crate::app) fn sync_picker_keys(&self) {
         let phase = picker_key_phase(
             /* overlay_up */ !self.outputs.is_empty(),
@@ -66,6 +67,11 @@ impl App {
             /* rebinding */ self.settings.rebinding.is_some(),
         );
         let color_picking = self.color_picking();
+        #[cfg(target_os = "windows")]
+        crate::platform::windows::picker_keys::sync(phase, color_picking, |phase| {
+            crate::shortcuts::picker_hotkeys(phase, &self.keymap, color_picking)
+        });
+        #[cfg(target_os = "macos")]
         crate::platform::mac::picker_keys::sync(phase, color_picking, |phase| {
             crate::shortcuts::picker_hotkeys(phase, &self.keymap, color_picking)
         });
@@ -73,6 +79,7 @@ impl App {
         // this process is inactive the gesture goes to the active app, so a global monitor
         // stands in for the recognizer. Its consumer is the colour picker's pinch poll, so
         // the condition is that poll's own (`sub_color_picker_pinch`).
+        #[cfg(target_os = "macos")]
         crate::platform::mac::pinch::sync_global_pinch(
             color_picking && !self.outputs.is_empty() && self.countdown.is_none(),
         );
@@ -88,15 +95,19 @@ impl App {
     /// have landed had this process been the active app, and it is what the bare-key lanes
     /// test (`press_landed_on_overlay`). A countdown of a picker-free capture has no overlay;
     /// its one live key (Close) does not read the surface, so a surface that matches nothing
-    /// stands in. A no-op off macOS, where nothing registers a hotkey set.
+    /// stands in. A no-op on Linux, where nothing registers a hotkey set.
     pub(in crate::app) fn drain_picker_keys(&mut self) -> Task<cosmic::Action<Msg>> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
-            use crate::platform::mac::picker_keys::KeyEvent;
+            #[cfg(target_os = "macos")]
+            use crate::platform::mac::picker_keys;
+            #[cfg(target_os = "windows")]
+            use crate::platform::windows::picker_keys;
+            use crate::key_repeat::KeyEvent;
             let surface =
                 self.outputs.first().map(|o| o.id).unwrap_or_else(window::Id::unique);
             let mut tasks = Vec::new();
-            for event in crate::platform::mac::picker_keys::drain() {
+            for event in picker_keys::drain() {
                 match event {
                     KeyEvent::Press(k) => {
                         let (modifiers, key, location) = k.to_event();
@@ -116,7 +127,7 @@ impl App {
             }
             Task::batch(tasks)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             Task::none()
         }
@@ -1232,9 +1243,10 @@ impl App {
     }
 }
 
-/// Which keys the macOS picker hotkeys may hold for this session, as a
+/// Which keys the picker hotkeys may hold for this session, as a
 /// [`crate::shortcuts::PickerKeyPhase`]. This is the app's half of the rule
-/// (`platform::mac::picker_keys::live_phase` adds the activation gate), and every answer
+/// (`live_phase` in each platform's `picker_keys` adds whether this process is without the
+/// keyboard), and every answer
 /// short of `Full` releases keys that would otherwise be swallowed system-wide.
 ///
 /// In order:
@@ -1251,8 +1263,8 @@ impl App {
 /// * otherwise `None`: nothing to press a key on.
 ///
 /// Pure, and unit-tested.
-#[cfg(any(target_os = "macos", test))]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 fn picker_key_phase(
     overlay_up: bool,
     countdown: bool,

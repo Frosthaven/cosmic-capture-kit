@@ -267,9 +267,13 @@ impl cosmic::Application for App {
         // DRAGON-336: the launch KIND gates the frozen-flats grab. Bound here rather than
         // inline in the call because DRAGON-600 needs the same answer twice: once to gate
         // the grab, once to decide whether a tray-menu launch holds it.
+        // Windows, exclusive fullscreen in front: the flats are needed whatever the
+        // preference says, because `App::freezing` forces the still there
+        // (`platform::front_app_forces_freeze`). `scene_active` goes first so a settings
+        // or editor launch never asks what is in front.
         let want_flats = launch_flats_needed(
             scene_active,
-            persisted.freeze,
+            persisted.freeze || (scene_active && crate::platform::front_app_forces_freeze()),
             startup.kind.unwrap_or(Kind::Image),
             startup.color_picker,
         );
@@ -1213,8 +1217,8 @@ impl cosmic::Application for App {
         // The picker hotkeys follow the session state the same way and for the same
         // reason: re-derived here after EVERY message, so no exit from the picking phase
         // (commit, cancel, countdown, recording, a new window) can leave a key registered.
-        // macOS-only; see `platform::mac::picker_keys`.
-        #[cfg(target_os = "macos")]
+        // macOS and Windows; see `picker_keys` in each platform's plugin.
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         self.sync_picker_keys();
         task
     }
